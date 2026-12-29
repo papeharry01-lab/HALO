@@ -123,10 +123,26 @@ export type AfterglowLook =
   | 'blurred'
   | 'edgelight'
   | 'lightring'
+  | 'hologram'
+  | 'lensflare'
   | 'waves'
+  | 'strings'
+  | 'silk'
+  | 'soundwave'
+  | 'rings'
+  | 'nightsea'
+  | 'peaks'
   | 'soundbars'
+  | 'liquidglass'
+  | 'cosmos'
   | 'galaxy'
-  | 'tunnel';
+  | 'tunnel'
+  | 'neon'
+  | 'lava'
+  | 'fire'
+  | 'smoke'
+  | 'rain'
+  | 'fireflies';
 
 export type CinemaStyle =
   | 'covers'
@@ -139,7 +155,9 @@ export type CinemaStyle =
   | 'ambient'
   | 'disc'
   | 'orbit'
+  | 'flight'
   | 'bigclock'
+  | 'tunnel'
   | 'messages';
 
 export interface AppSettings {
@@ -161,6 +179,13 @@ export interface AppSettings {
   lyricsHighlight: 'word' | 'line' | 'fill';
   lyricsRomanize: boolean;
   lyricsTimingOffsetMs: number;
+  lyricFontStyle: 'sans' | 'editorial' | 'mixed';
+  showBreathingDots: boolean;
+  backdropBrightness: number; // 40-140
+  blurStrength: number; // 0-100
+  glowIntensity: number; // 0-100
+  lyricGlow: number; // 0-100
+  particleDensity: number; // 0-100
   frameLimit: '60' | '90' | 'adaptive';
   autoPerformance: boolean;
   energySaver: boolean;

@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Home,
   Minus,
+  PanelLeft,
   Search,
   Square,
   User,
@@ -16,8 +17,10 @@ interface TopBarProps {
   searchQuery: string;
   canGoBack: boolean;
   canGoForward: boolean;
+  sidebarCollapsed: boolean;
   user: SpotifyUser | null;
   connected: boolean;
+  onToggleSidebar: () => void;
   onBack: () => void;
   onForward: () => void;
   onHome: () => void;
@@ -32,8 +35,10 @@ export function TopBar({
   searchQuery,
   canGoBack,
   canGoForward,
+  sidebarCollapsed,
   user,
   connected,
+  onToggleSidebar,
   onBack,
   onForward,
   onHome,
@@ -66,64 +71,75 @@ export function TopBar({
 
   return (
     <header
-      className="flex items-center justify-between gap-4 px-4 pt-3 pb-2 shrink-0 select-none"
+      className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 shrink-0 select-none relative"
       data-tauri-drag-region
     >
-      {/* Left navigation cluster */}
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="flex items-center gap-1 p-1 rounded-full glass-surface">
+      {/* Left controls: sidebar toggle + history capsule */}
+      <div className="flex items-center gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+          className="w-10 h-10 rounded-full glass-surface flex items-center justify-center text-white/80 hover:text-white hover:bg-white/12 transition-colors cursor-pointer"
+        >
+          <PanelLeft className="w-[18px] h-[18px]" />
+        </button>
+
+        <div className="flex items-center h-10 px-1 rounded-full glass-surface">
           <button
             type="button"
             onClick={onBack}
             disabled={!canGoBack}
             aria-label="Go back"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-main)] disabled:opacity-35 hover:bg-white/10 transition-colors cursor-pointer disabled:cursor-default"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 disabled:opacity-35 hover:bg-white/10 transition-colors cursor-pointer disabled:cursor-default"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
+          <span className="w-px h-4 bg-white/15" />
           <button
             type="button"
             onClick={onForward}
             disabled={!canGoForward}
             aria-label="Go forward"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-main)] disabled:opacity-35 hover:bg-white/10 transition-colors cursor-pointer disabled:cursor-default"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white/85 disabled:opacity-35 hover:bg-white/10 transition-colors cursor-pointer disabled:cursor-default"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
+      </div>
 
+      {/* Center: Home circle + wide search pill */}
+      <div className="flex-1 flex items-center justify-center gap-2.5 max-w-[660px] mx-auto min-w-0">
         <button
           type="button"
           onClick={onHome}
           aria-label="Home"
-          className={`w-9 h-9 rounded-full glass-surface flex items-center justify-center transition-colors cursor-pointer ${
+          className={`w-10 h-10 rounded-full glass-surface shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
             activeView === 'home'
-              ? 'text-[var(--accent)] bg-white/14'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+              ? 'text-white bg-white/16'
+              : 'text-white/75 hover:text-white hover:bg-white/12'
           }`}
         >
-          <Home className="w-4 h-4" />
+          <Home className="w-[18px] h-[18px]" />
         </button>
-      </div>
 
-      {/* Centered frosted search input */}
-      <div className="flex-1 max-w-[540px] mx-auto min-w-0">
-        <label className="relative flex items-center w-full">
-          <Search className="w-4 h-4 text-[var(--text-subtle)] absolute left-3.5 pointer-events-none" />
+        <label className="relative flex items-center flex-1 min-w-0">
+          <Search className="w-[17px] h-[17px] text-white/50 absolute left-4 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onFocus={onSearchFocus}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search songs, artists, podcasts or local files"
-            className="w-full h-9 pl-10 pr-4 rounded-full glass-surface text-[13px] text-[var(--text-main)] placeholder:text-[var(--text-subtle)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]/60 transition-all"
+            placeholder="Search songs, artists, podcasts or paste a link"
+            className="w-full h-10 pl-11 pr-9 rounded-full glass-surface text-[13.5px] text-white placeholder:text-white/50 focus:outline-none focus:ring-1 focus:ring-white/30 transition-all"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="Clear search"
-              className="absolute right-2.5 p-1 rounded-full text-[var(--text-subtle)] hover:text-[var(--text-main)] hover:bg-white/10 cursor-pointer"
+              className="absolute right-3 p-1 rounded-full text-white/50 hover:text-white hover:bg-white/10 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -131,39 +147,35 @@ export function TopBar({
         </label>
       </div>
 
-      {/* Right account + window controls */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* Right: circular avatar + subtle corner window controls */}
+      <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={onOpenAccount}
           title={connected ? user?.display_name || 'Spotify account' : 'Connect Spotify account'}
-          className="h-9 flex items-center gap-2 pl-1.5 pr-3 rounded-full glass-surface hover:bg-white/12 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          aria-label="Account and Spotify settings"
+          className="w-10 h-10 rounded-full glass-surface overflow-hidden flex items-center justify-center hover:ring-2 hover:ring-white/25 transition-all cursor-pointer shrink-0"
         >
           {user?.images?.[0]?.url ? (
             <img
               src={user.images[0].url}
               alt={user.display_name || 'Account'}
               referrerPolicy="no-referrer"
-              className="w-6 h-6 rounded-full object-cover"
+              className="w-full h-full object-cover"
             />
           ) : (
-            <div className="w-6 h-6 rounded-full bg-white/12 flex items-center justify-center">
-              <User className="w-3.5 h-3.5 text-[var(--text-main)]" />
-            </div>
+            <User className="w-4 h-4 text-white/85" />
           )}
-          <span className="text-[12.5px] font-medium text-[var(--text-main)] max-w-[110px] truncate">
-            {connected ? user?.display_name || 'Connected' : 'Sign in'}
-          </span>
         </button>
 
-        {/* Native desktop chrome controls (wired to Tauri v2 when packaged) */}
-        <div className="hidden sm:flex items-center gap-1 pl-1">
+        {/* Minimalist OS corner window controls */}
+        <div className="hidden sm:flex items-center gap-0.5 self-start -mt-1.5 -mr-1">
           <button
             type="button"
             onClick={handleMinimize}
             title={isDesktop ? 'Minimize' : 'Desktop minimize (Tauri)'}
             aria-label="Minimize window"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-subtle)] hover:text-[var(--text-main)] hover:bg-white/10 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -172,16 +184,16 @@ export function TopBar({
             onClick={handleMaximize}
             title={isDesktop ? 'Maximize' : 'Toggle fullscreen'}
             aria-label="Toggle fullscreen"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-subtle)] hover:text-[var(--text-main)] hover:bg-white/10 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <Square className="w-3 h-3" />
+            <Square className="w-2.5 h-2.5" />
           </button>
           <button
             type="button"
             onClick={handleClose}
             title={isDesktop ? 'Close' : 'Enter Afterglow Cinema'}
             aria-label={isDesktop ? 'Close window' : 'Enter Afterglow'}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-subtle)] hover:text-[var(--text-main)] hover:bg-rose-500/30 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-white/45 hover:text-white hover:bg-rose-500/35 transition-colors cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>

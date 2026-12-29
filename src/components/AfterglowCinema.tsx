@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Grid2X2,
   Heart,
+  Maximize2,
+  Mic2,
+  Minimize2,
   Pause,
   Play,
   Repeat,
@@ -10,19 +12,17 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
-  X,
 } from 'lucide-react';
-import { AFTERGLOW_LOOKS, CINEMA_STYLES } from '../data/themes';
+import { CINEMA_STYLES } from '../data/themes';
 import {
   HERO_ECLIPSE_IMG,
-  type AfterglowLook,
   type AppSettings,
-  type CinemaStyle,
   type LyricsState,
   type UnifiedTrack,
 } from '../types/music';
 import { audioEngine } from '../utils/audioEngine';
 import { findActiveLyricIndex, formatTime } from '../utils/lyrics';
+import { OverglowDrawer } from './OverglowDrawer';
 
 interface AfterglowCinemaProps {
   currentTrack: UnifiedTrack | null;
@@ -67,9 +67,7 @@ export function AfterglowCinema({
   onToggleLike,
   onClose,
 }: AfterglowCinemaProps) {
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerTab, setPickerTab] = useState<'looks' | 'cinema'>('cinema');
-  const [allStylesOpen, setAllStylesOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
   const [nowClock, setNowClock] = useState(() => new Date());
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -78,7 +76,7 @@ export function AfterglowCinema({
     return () => clearInterval(id);
   }, []);
 
-  // Audio-reactive canvas background driven by AfterglowLook
+  // Audio-reactive stardust / visualizer canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -87,7 +85,6 @@ export function AfterglowCinema({
 
     let raf = 0;
     let phase = 0;
-
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
@@ -95,183 +92,180 @@ export function AfterglowCinema({
     resize();
     window.addEventListener('resize', resize);
 
-    const stars = Array.from({ length: 85 }, () => ({
+    const density = Math.max(12, Math.round((settings.particleDensity / 100) * 110));
+    const stars = Array.from({ length: density }, () => ({
       x: Math.random(),
       y: Math.random(),
-      r: 0.6 + Math.random() * 1.5,
-      s: 0.2 + Math.random() * 0.6,
+      r: 0.6 + Math.random() * 1.6,
+      s: 0.25 + Math.random() * 0.75,
     }));
 
     const draw = () => {
       const w = canvas.width;
       const h = canvas.height;
       const energy = audioEngine.getBassEnergy();
-      const speed = settings.energySaver ? 0.004 : settings.reduceMotion ? 0 : 0.009 + energy * 0.02;
+      const speed = settings.energySaver ? 0.004 : settings.reduceMotion ? 0 : 0.008 + energy * 0.025;
       phase += speed;
-
       ctx.clearRect(0, 0, w, h);
 
       const look = settings.afterglowLook;
-
-      if (look === 'soundbars') {
+      if (look === 'soundbars' || look === 'peaks') {
         const spec = audioEngine.getSpectrum();
-        const bars = 48;
+        const bars = 56;
         const bw = w / bars;
         for (let i = 0; i < bars; i++) {
-          const val = spec ? spec[i % spec.length] / 255 : isPlaying ? 0.15 + Math.abs(Math.sin(phase * 3 + i * 0.35)) * 0.45 : 0.06;
-          const bh = Math.max(8, val * h * 0.42);
-          ctx.fillStyle = `rgba(232, 180, 153, ${0.12 + val * 0.32})`;
-          ctx.fillRect(i * bw + 3, h - bh, Math.max(4, bw - 6), bh);
+          const val = spec
+            ? spec[i % spec.length] / 255
+            : isPlaying
+              ? 0.12 + Math.abs(Math.sin(phase * 3 + i * 0.35)) * 0.42
+              : 0.05;
+          const bh = Math.max(6, val * h * 0.38);
+          ctx.fillStyle = `rgba(243, 181, 196, ${0.14 + val * 0.28})`;
+          ctx.fillRect(i * bw + 3, h - bh, Math.max(3, bw - 6), bh);
         }
-      } else if (look === 'waves') {
+      } else if (look === 'waves' || look === 'strings' || look === 'soundwave') {
         for (let layer = 0; layer < 3; layer++) {
           ctx.beginPath();
-          const baseY = h * (0.55 + layer * 0.08);
+          const baseY = h * (0.5 + layer * 0.09);
           for (let x = 0; x <= w; x += 24) {
-            const amp = (24 + energy * 60 + layer * 14) * (isPlaying ? 1 : 0.4);
+            const amp = (20 + energy * 56 + layer * 12) * (isPlaying ? 1 : 0.35);
             const y = baseY + Math.sin(x * 0.005 + phase * (2 + layer) + layer) * amp;
             if (x === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
-          ctx.strokeStyle = layer === 0 ? 'rgba(232,180,153,0.34)' : layer === 1 ? 'rgba(180,90,140,0.28)' : 'rgba(120,140,220,0.22)';
-          ctx.lineWidth = 2.5;
+          ctx.strokeStyle =
+            layer === 0
+              ? 'rgba(243,181,196,0.34)'
+              : layer === 1
+                ? 'rgba(195,125,175,0.24)'
+                : 'rgba(135,175,235,0.18)';
+          ctx.lineWidth = 2;
           ctx.stroke();
         }
-      } else if (look === 'galaxy' || look === 'blackhole' || look === 'tunnel') {
+      } else if (look === 'rain') {
+        ctx.strokeStyle = 'rgba(255, 225, 235, 0.18)';
+        ctx.lineWidth = 1;
         stars.forEach((st) => {
-          const px = ((st.x + (look === 'tunnel' ? Math.sin(phase + st.s * 6) * 0.04 : phase * 0.02 * st.s)) % 1) * w;
-          const py = ((st.y + phase * 0.006 * st.s) % 1) * h;
-          ctx.fillStyle = `rgba(255, 240, 225, ${0.22 + st.s * 0.5})`;
+          const px = st.x * w;
+          const py = ((st.y + phase * 0.65 * st.s) % 1) * h;
           ctx.beginPath();
-          ctx.arc(px, py, st.r * (1 + energy * 0.8), 0, Math.PI * 2);
+          ctx.moveTo(px, py);
+          ctx.lineTo(px - 2, py + 18 + st.s * 14);
+          ctx.stroke();
+        });
+      } else {
+        // Gentle floating dust motes / fireflies
+        stars.forEach((st) => {
+          const px = ((st.x + Math.sin(phase * st.s + st.y * 10) * 0.02) % 1) * w;
+          const py = ((st.y - phase * 0.015 * st.s + 1) % 1) * h;
+          const alpha = look === 'fireflies' ? 0.3 + st.s * 0.55 : 0.18 + st.s * 0.38;
+          ctx.fillStyle = `rgba(255, 235, 240, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(px, py, st.r * (look === 'fireflies' ? 1.8 : 1), 0, Math.PI * 2);
           ctx.fill();
         });
-        if (look === 'tunnel') {
-          const cx = w / 2;
-          const cy = h / 2;
-          for (let i = 0; i < 6; i++) {
-            const rad = (((phase * 90 + i * 110) % 680) + 60) * (1 + energy * 0.15);
-            ctx.strokeStyle = `rgba(232, 180, 153, ${Math.max(0.03, 0.25 - rad / 2800)})`;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-        }
-      } else if (look === 'aurora' || look === 'lightring' || look === 'halo') {
-        const cx = w * 0.5;
-        const cy = h * 0.48;
-        const r = Math.min(w, h) * (0.28 + energy * 0.08);
-        const grad = ctx.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 1.6);
-        grad.addColorStop(0, 'rgba(232,180,153,0.16)');
-        grad.addColorStop(0.55, 'rgba(130,60,120,0.12)');
-        grad.addColorStop(1, 'transparent');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r * 1.6, 0, Math.PI * 2);
-        ctx.fill();
       }
 
       raf = requestAnimationFrame(draw);
     };
-
     raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [settings.afterglowLook, settings.energySaver, settings.reduceMotion, isPlaying]);
+  }, [settings.afterglowLook, settings.energySaver, settings.reduceMotion, settings.particleDensity, isPlaying]);
 
   const coverUrl = currentTrack?.coverUrl || HERO_ECLIPSE_IMG;
-  const activeIdx = useMemo(
-    () => findActiveLyricIndex(lyrics.synced, progressMs + settings.lyricsTimingOffsetMs),
-    [lyrics.synced, progressMs, settings.lyricsTimingOffsetMs],
-  );
+  const adjustedMs = progressMs + settings.lyricsTimingOffsetMs;
+  const activeIdx = useMemo(() => findActiveLyricIndex(lyrics.synced, adjustedMs), [lyrics.synced, adjustedMs]);
+
   const currentLine =
     activeIdx >= 0 && lyrics.synced[activeIdx]
       ? lyrics.synced[activeIdx].text
       : currentTrack?.title || 'Afterglow Cinema';
   const prevLine = activeIdx > 0 ? lyrics.synced[activeIdx - 1]?.text : '';
-  const nextLine = activeIdx >= 0 && activeIdx < lyrics.synced.length - 1 ? lyrics.synced[activeIdx + 1]?.text : currentTrack?.artist || '';
+  const nextLine =
+    activeIdx >= 0 && activeIdx < lyrics.synced.length - 1
+      ? lyrics.synced[activeIdx + 1]?.text
+      : currentTrack?.artist || '';
+
+  const sweepPct = useMemo(() => {
+    if (activeIdx < 0 || !lyrics.synced[activeIdx]) return 100;
+    const start = lyrics.synced[activeIdx].timeMs;
+    const end = lyrics.synced[activeIdx + 1]?.timeMs ?? start + 3800;
+    return Math.max(10, Math.min(100, ((adjustedMs - start) / Math.max(800, end - start)) * 108));
+  }, [activeIdx, adjustedMs, lyrics.synced]);
 
   const effectiveDuration = durationMs || currentTrack?.durationMs || 0;
   const pct = effectiveDuration > 0 ? Math.min(100, (progressMs / effectiveDuration) * 100) : 0;
+  const remainingMs = Math.max(0, effectiveDuration - progressMs);
   const clockText = nowClock.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s?[AP]M/i, '');
-  const dateText = nowClock.toLocaleDateString([], { month: 'long', day: 'numeric' });
+  const styleLabel = CINEMA_STYLES.find((c) => c.id === settings.cinemaStyle)?.label || 'Cinema';
+
+  // Split active line into words for Lyric focus coral block highlight
+  const renderPosterWords = (line: string) => {
+    const words = line.split(/\s+/).filter(Boolean);
+    const activeWordIdx = Math.min(
+      Math.max(0, words.length - 1),
+      Math.floor((sweepPct / 100) * words.length),
+    );
+    return words.map((w, i) => {
+      const isHit = i === activeWordIdx;
+      const isPast = i < activeWordIdx;
+      if (isHit) {
+        return (
+          <span
+            key={i}
+            className="inline-block px-3 py-0.5 mx-1 rounded-[16px] text-white shadow-[0_12px_36px_rgba(242,84,101,0.45)]"
+            style={{ backgroundColor: '#ee5264' }}
+          >
+            {w}
+          </span>
+        );
+      }
+      return (
+        <span
+          key={i}
+          className={`inline-block mx-1.5 transition-opacity duration-200 ${
+            isPast ? 'text-white' : 'text-white/38'
+          }`}
+        >
+          {w}
+        </span>
+      );
+    });
+  };
+
+  const artPool = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const t of [currentTrack, ...queue]) {
+      if (t?.coverUrl && !seen.has(t.coverUrl)) {
+        seen.add(t.coverUrl);
+        list.push(t.coverUrl);
+      }
+    }
+    if (list.length === 0) list.push(HERO_ECLIPSE_IMG);
+    return list;
+  }, [currentTrack, queue]);
 
   const renderStage = () => {
     const style = settings.cinemaStyle;
 
-    if (style === 'bigclock' || style === 'spotlight') {
+    // Screenshots 2 & 8: HUGE mixed-typography Lyric focus poster with coral word highlight!
+    if (style === 'lyricfocus') {
       return (
-        <div className="flex flex-col items-center justify-center text-center gap-6 px-8 max-w-4xl mx-auto">
-          <div className="text-[14px] text-white/65 tracking-wide">{dateText}</div>
-          <div className="font-display font-bold text-[clamp(4.5rem,11vw,9.5rem)] leading-none tracking-tight text-white tabular-nums drop-shadow-[0_12px_40px_rgba(0,0,0,0.4)]">
-            {clockText}
-          </div>
-          <div className="flex items-center gap-4 glass-surface px-5 py-3">
-            <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl object-cover" />
-            <div className="text-left">
-              <div className="font-display text-[20px] font-bold text-white leading-tight">{currentTrack?.title || 'Ready'}</div>
-              <div className="text-[13px] text-white/70">{currentTrack?.artist || 'Halo'}</div>
-            </div>
-          </div>
-          <p className="font-display text-[clamp(1.4rem,3vw,2.4rem)] font-bold text-[var(--accent)] text-balance">
-            {currentLine}
-          </p>
-        </div>
-      );
-    }
-
-    if (style === 'lyricfocus' || style === 'stage') {
-      return (
-        <div className="flex flex-col lg:flex-row items-center justify-center gap-12 px-8 max-w-6xl mx-auto w-full">
-          <div className="hidden md:flex flex-col gap-3 shrink-0 items-center">
-            <img
-              src={coverUrl}
-              alt={currentTrack?.title || 'Cover'}
-              referrerPolicy="no-referrer"
-              className="w-60 h-60 rounded-3xl object-cover shadow-[0_28px_70px_rgba(0,0,0,0.6)] ring-1 ring-white/20"
-            />
-            <div className="text-center">
-              <div className="font-display text-[17px] font-bold text-white">{currentTrack?.title || 'Afterglow'}</div>
-              <div className="text-[13px] text-white/65">{currentTrack?.artist || 'Halo'}</div>
-            </div>
-          </div>
-          <div className="flex-1 text-center lg:text-left space-y-4">
-            {prevLine && <p className="font-display text-[20px] md:text-[26px] font-medium text-white/40">{prevLine}</p>}
-            <p className="font-display font-extrabold text-[clamp(2.2rem,5vw,4.6rem)] leading-[1.06] text-white text-balance">
-              {currentLine}
-            </p>
-            {nextLine && <p className="font-display text-[20px] md:text-[26px] font-medium text-white/45">{nextLine}</p>}
-          </div>
-        </div>
-      );
-    }
-
-    if (style === 'messages') {
-      return (
-        <div className="max-w-2xl w-full mx-auto px-6 space-y-4">
-          <div className="flex items-center gap-3 mb-6">
-            <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="w-10 h-10 rounded-full object-cover ring-1 ring-white/25" />
-            <div>
-              <div className="text-[15px] font-semibold text-white">{currentTrack?.title || 'Afterglow'}</div>
-              <div className="text-[12.5px] text-white/60">{currentTrack?.artist || 'Halo'}</div>
-            </div>
-          </div>
+        <div className="w-full h-full flex flex-col justify-center px-8 lg:px-14 overflow-hidden select-none">
           {prevLine && (
-            <div className="mr-auto max-w-[80%] px-5 py-3.5 rounded-3xl rounded-tl-md bg-white/12 backdrop-blur-md text-[20px] font-medium text-white/80">
+            <div className="font-editorial italic font-bold text-[clamp(2.8rem,6.5vw,5.8rem)] leading-[1.02] text-white/30 truncate">
               {prevLine}
             </div>
           )}
-          <div
-            className="ml-auto max-w-[85%] px-6 py-4 rounded-3xl rounded-tr-md text-[26px] font-display font-bold shadow-2xl"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-          >
-            {currentLine}
+          <div className="font-display font-extrabold uppercase tracking-[-0.03em] text-[clamp(3.2rem,7.8vw,6.8rem)] leading-[1.03] text-white my-2">
+            {renderPosterWords(currentLine)}
           </div>
           {nextLine && (
-            <div className="mr-auto max-w-[75%] px-5 py-3 rounded-3xl rounded-tl-md bg-white/8 backdrop-blur-md text-[17px] text-white/55">
+            <div className="font-editorial italic font-bold text-[clamp(2.4rem,5.5vw,5rem)] leading-[1.04] text-white/32 truncate mt-1">
               {nextLine}
             </div>
           )}
@@ -279,12 +273,243 @@ export function AfterglowCinema({
       );
     }
 
+    // Screenshot 13: Gigantic hollow-outlined clock filled from bottom up with pink progress!
+    if (style === 'bigclock') {
+      return (
+        <div className="flex flex-col items-center justify-center w-full px-6 text-center relative">
+          <div className="relative font-display font-extrabold text-[clamp(7rem,24vw,19rem)] leading-none tracking-[-0.04em] tabular-nums select-none">
+            {/* Hollow outline base */}
+            <span
+              className="block"
+              style={{
+                color: 'transparent',
+                WebkitTextStroke: '2px rgba(255,235,242,0.52)',
+              }}
+            >
+              {clockText}
+            </span>
+            {/* Liquid pink fill rising with playback progress */}
+            <span
+              className="block absolute inset-0 overflow-hidden transition-[clip-path] duration-300"
+              style={{
+                color: 'var(--accent)',
+                clipPath: `inset(${100 - Math.max(12, pct)}% 0 0 0)`,
+                filter: 'drop-shadow(0 0 32px rgba(243,181,196,0.5))',
+              }}
+            >
+              {clockText}
+            </span>
+          </div>
+
+          <p
+            className="mt-6 font-display font-bold text-[clamp(1.6rem,3.4vw,2.8rem)] leading-tight max-w-4xl lyric-glow-sweep"
+            style={{ ['--sweep' as string]: `${sweepPct}%` }}
+          >
+            {currentLine}
+          </p>
+        </div>
+      );
+    }
+
+    // Screenshot 9: Spotlight beams + glowing clock top-center + swept lyrics!
+    if (style === 'spotlight') {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center px-8 text-center relative">
+          <div
+            className="absolute top-0 left-1/2 -translate-x-1/2 w-[78vw] h-[88vh] pointer-events-none opacity-55"
+            style={{
+              background:
+                'conic-gradient(from 180deg at 50% -10%, transparent 125deg, rgba(255,215,228,0.34) 168deg, rgba(255,215,228,0.5) 180deg, rgba(255,215,228,0.34) 192deg, transparent 235deg)',
+              filter: 'blur(24px)',
+            }}
+          />
+          <div className="relative z-10 font-display font-extrabold text-[clamp(3.8rem,7vw,5.6rem)] leading-none text-white drop-shadow-[0_0_28px_rgba(255,225,235,0.45)] tabular-nums mb-10">
+            {clockText}
+          </div>
+          <div className="relative z-10 space-y-3 max-w-5xl">
+            {prevLine && <p className="font-display text-[20px] font-semibold text-white/55">{prevLine}</p>}
+            <p
+              className="font-display font-extrabold text-[clamp(2.6rem,5.8vw,4.8rem)] leading-[1.08] tracking-tight lyric-glow-sweep text-balance"
+              style={{ ['--sweep' as string]: `${sweepPct}%` }}
+            >
+              {currentLine}
+            </p>
+            {nextLine && <p className="font-display text-[20px] font-semibold text-white/55">{nextLine}</p>}
+          </div>
+        </div>
+      );
+    }
+
+    // Screenshot 6: Covers fan gallery + glowing lyric below!
+    if (style === 'covers' || style === 'glasscards') {
+      return (
+        <div className="flex flex-col items-center justify-center gap-10 px-6 w-full max-w-6xl">
+          <div className="flex items-center justify-center relative">
+            {artPool[1] && (
+              <img
+                src={artPool[1]}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="hidden md:block w-52 h-52 rounded-3xl object-cover shadow-2xl -mr-12 opacity-65 scale-90 -rotate-3"
+              />
+            )}
+            <img
+              src={coverUrl}
+              alt={currentTrack?.title || 'Current'}
+              referrerPolicy="no-referrer"
+              className="relative z-10 w-64 h-64 md:w-80 md:h-80 rounded-[28px] object-cover ring-1 ring-white/25 shadow-[0_32px_90px_rgba(0,0,0,0.68)]"
+            />
+            {artPool[2] && (
+              <img
+                src={artPool[2]}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="hidden md:block w-52 h-52 rounded-3xl object-cover shadow-2xl -ml-12 opacity-65 scale-90 rotate-3"
+              />
+            )}
+          </div>
+          <div className="text-center space-y-2.5 max-w-4xl">
+            {prevLine && <p className="font-display text-[18px] font-semibold text-white/55">{prevLine}</p>}
+            <p
+              className="font-display font-extrabold text-[clamp(2rem,4.5vw,3.8rem)] leading-tight lyric-glow-sweep"
+              style={{ ['--sweep' as string]: `${sweepPct}%` }}
+            >
+              {currentLine}
+            </p>
+            {nextLine && <p className="font-display text-[18px] font-semibold text-white/55">{nextLine}</p>}
+          </div>
+        </div>
+      );
+    }
+
+    // Screenshot 10: Ambient (Left pill meters + countdown + queue | Center cover + frosted card | Right lyric)
+    if (style === 'ambient') {
+      return (
+        <div className="w-full max-w-6xl mx-auto px-8 grid grid-cols-1 lg:grid-cols-[260px_1fr_280px] gap-10 items-center">
+          {/* Left column */}
+          <div className="hidden lg:flex flex-col gap-5">
+            <div className="flex items-end gap-1.5 h-16">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <span
+                  key={i}
+                  className={`w-2.5 rounded-full border border-white/30 ${i === 0 ? 'bg-[var(--accent)] h-16' : 'h-16 bg-transparent'} ${isPlaying && i < 4 ? 'animate-eq-bar' : ''}`}
+                  style={{ animationDelay: `${i * 0.12}s` }}
+                />
+              ))}
+            </div>
+            <div className="font-display text-[44px] font-light text-white/85 tabular-nums leading-none">
+              -{formatTime(remainingMs)}
+            </div>
+            <div className="space-y-2.5 pt-2">
+              <div className="text-[13px] font-bold text-white/90">Playing next</div>
+              {queue.slice(0, 4).map((tr, i) => (
+                <div key={`${tr.id}-${i}`} className="flex items-center gap-3">
+                  <span className="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-white truncate">{tr.title}</div>
+                    <div className="text-[11.5px] text-white/55 truncate">{tr.artist}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Center cover + frosted track info card */}
+          <div className="flex flex-col items-center gap-4">
+            <img
+              src={coverUrl}
+              alt={currentTrack?.title || 'Ambient'}
+              referrerPolicy="no-referrer"
+              className="w-72 h-72 md:w-80 md:h-80 rounded-[28px] object-cover ring-1 ring-white/20 shadow-[0_28px_70px_rgba(0,0,0,0.62)]"
+            />
+            <div className="glass-surface w-full max-w-[320px] rounded-2xl px-5 py-3.5 text-center space-y-2">
+              <div className="font-display text-[17px] font-bold text-white truncate">{currentTrack?.title || 'Ambient'}</div>
+              <div className="text-[12.5px] text-white/65 truncate">{currentTrack?.artist || 'Halo'}</div>
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-[10.5px] font-mono-tabular text-white/55">{formatTime(progressMs)}</span>
+                <div className="flex-1 h-1 rounded-full bg-white/18 overflow-hidden">
+                  <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }} />
+                </div>
+                <span className="text-[10.5px] font-mono-tabular text-white/55">{formatTime(effectiveDuration)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right subtle lyric */}
+          <div className="hidden lg:flex flex-col gap-3">
+            {prevLine && <p className="font-display text-[20px] font-bold text-white/35">{prevLine}</p>}
+            <p className="font-display text-[24px] font-bold text-white leading-snug">{currentLine}</p>
+            {nextLine && <p className="font-display text-[19px] font-bold text-white/40">{nextLine}</p>}
+          </div>
+        </div>
+      );
+    }
+
+    // Screenshot 12: Messages (iMessage-style speech bubbles!)
+    if (style === 'messages') {
+      return (
+        <div className="max-w-3xl w-full mx-auto px-6 space-y-5">
+          {prevLine && (
+            <div className="mr-auto max-w-[72%] px-6 py-4 rounded-[30px] rounded-bl-lg bg-black/38 backdrop-blur-xl text-[24px] font-display font-bold text-white/82 shadow-xl">
+              {prevLine}
+            </div>
+          )}
+          <div
+            className="ml-auto max-w-[82%] px-7 py-5 rounded-[34px] rounded-br-lg text-[clamp(1.8rem,4vw,3.1rem)] font-display font-extrabold leading-tight shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
+            style={{ backgroundColor: 'var(--glow-a)', color: '#fff' }}
+          >
+            {currentLine}
+          </div>
+          {settings.showBreathingDots && (
+            <div className="mr-auto inline-flex items-center gap-2 px-5 py-3.5 rounded-full bg-black/36 backdrop-blur-xl">
+              <span className="w-2.5 h-2.5 rounded-full bg-white animate-breathing-dot" />
+              <span className="w-2.5 h-2.5 rounded-full bg-white/70 animate-breathing-dot" style={{ animationDelay: '0.2s' }} />
+              <span className="w-2.5 h-2.5 rounded-full bg-white/55 animate-breathing-dot" style={{ animationDelay: '0.4s' }} />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // Screenshot 11: Flight (floating scattered album covers behind glowing swept lyrics!)
+    if (style === 'flight' || style === 'orbit') {
+      const positions = [
+        'top-[16%] left-[32%] w-28 h-28 -rotate-6 opacity-80',
+        'bottom-[18%] left-[18%] w-36 h-36 rotate-3 opacity-85',
+        'top-[24%] right-[22%] w-32 h-32 rotate-6 opacity-75',
+        'bottom-[22%] right-[26%] w-28 h-28 -rotate-3 opacity-80',
+        'top-[42%] left-[52%] w-24 h-24 opacity-60',
+      ];
+      return (
+        <div className="relative w-full h-full flex items-center justify-center overflow-hidden px-6">
+          {positions.map((cls, i) => (
+            <img
+              key={i}
+              src={artPool[i % artPool.length]}
+              alt=""
+              referrerPolicy="no-referrer"
+              className={`absolute rounded-2xl object-cover shadow-2xl pointer-events-none ${cls}`}
+            />
+          ))}
+          <div className="relative z-10 text-center space-y-2.5 max-w-4xl">
+            <p
+              className="font-display font-extrabold text-[clamp(2.4rem,5.6vw,4.8rem)] leading-[1.06] lyric-glow-sweep text-balance"
+              style={{ ['--sweep' as string]: `${sweepPct}%` }}
+            >
+              {currentLine}
+            </p>
+            {nextLine && <p className="font-display font-bold text-[clamp(1.4rem,3vw,2.4rem)] text-white/45">{nextLine}</p>}
+          </div>
+        </div>
+      );
+    }
+
+    // Disc / Tunnel / Magazine / Music video / Stage
     if (style === 'disc') {
       return (
         <div className="flex flex-col items-center justify-center gap-8 text-center px-6">
           <div className="relative w-72 h-72 md:w-80 md:h-80 flex items-center justify-center">
             <div className="absolute inset-[-14%] rounded-full border border-white/12 animate-slow-orbit" />
-            <div className="absolute inset-[-24%] rounded-full border border-white/[0.06] animate-slow-orbit" style={{ animationDirection: 'reverse', animationDuration: '42s' }} />
             <div
               className={`w-full h-full rounded-full overflow-hidden ring-2 ring-white/25 shadow-[0_24px_70px_rgba(0,0,0,0.65)] ${
                 isPlaying ? 'animate-slow-orbit' : ''
@@ -293,273 +518,163 @@ export function AfterglowCinema({
             >
               <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
             </div>
-            <div className="absolute w-14 h-14 rounded-full bg-[#120d10]/85 border border-white/20 backdrop-blur-sm" />
+            <div className="absolute w-12 h-12 rounded-full bg-[#120d10]/85 border border-white/25" />
           </div>
-          <div className="space-y-1.5">
-            <h2 className="font-display text-[32px] font-bold text-white">{currentTrack?.title || 'Afterglow'}</h2>
-            <p className="text-[15px] text-white/70">{currentTrack?.artist || 'Halo'}</p>
-          </div>
+          <p
+            className="font-display font-bold text-[clamp(1.8rem,3.6vw,3rem)] lyric-glow-sweep max-w-3xl"
+            style={{ ['--sweep' as string]: `${sweepPct}%` }}
+          >
+            {currentLine}
+          </p>
         </div>
       );
     }
 
-    if (style === 'covers' || style === 'glasscards' || style === 'orbit') {
-      const neighbors = queue.slice(0, 4);
+    if (style === 'tunnel') {
       return (
-        <div className="flex flex-col items-center justify-center gap-8 px-6 w-full max-w-5xl">
-          <div className="flex items-center justify-center gap-5">
-            {neighbors.slice(0, 1).map((tr) => (
-              <img
-                key={`l-${tr.id}`}
-                src={tr.coverUrl || HERO_ECLIPSE_IMG}
-                alt={tr.title}
-                referrerPolicy="no-referrer"
-                className="hidden md:block w-44 h-44 rounded-3xl object-cover opacity-55 scale-90 shadow-2xl"
-              />
-            ))}
-            <img
-              src={coverUrl}
-              alt={currentTrack?.title || 'Current'}
-              referrerPolicy="no-referrer"
-              className="w-64 h-64 md:w-72 md:h-72 rounded-3xl object-cover ring-1 ring-white/25 shadow-[0_28px_80px_rgba(0,0,0,0.7)]"
+        <div className="relative w-full h-full flex items-center justify-center px-6">
+          {[1, 2, 3, 4].map((ring) => (
+            <div
+              key={ring}
+              className="absolute rounded-[32px] border border-[var(--accent)]/25 pointer-events-none"
+              style={{
+                width: `${28 + ring * 16}vw`,
+                height: `${24 + ring * 16}vh`,
+                opacity: 1 - ring * 0.18,
+              }}
             />
-            {neighbors.slice(1, 2).map((tr) => (
-              <img
-                key={`r-${tr.id}`}
-                src={tr.coverUrl || HERO_ECLIPSE_IMG}
-                alt={tr.title}
-                referrerPolicy="no-referrer"
-                className="hidden md:block w-44 h-44 rounded-3xl object-cover opacity-55 scale-90 shadow-2xl"
-              />
-            ))}
-          </div>
-          <div className="text-center space-y-2">
-            <h2 className="font-display text-[clamp(2rem,4vw,3.4rem)] font-bold text-white leading-tight">
-              {currentTrack?.title || 'Afterglow'}
-            </h2>
+          ))}
+          <div className="relative z-10 text-center space-y-2 max-w-3xl">
+            <h2 className="font-display font-extrabold text-[clamp(2.2rem,5vw,4.2rem)] text-white">{currentTrack?.title || 'Afterglow'}</h2>
             <p className="text-[16px] text-white/70">{currentTrack?.artist || 'Halo'}</p>
           </div>
         </div>
       );
     }
 
-    // Default: magazine / musicvideo / ambient
     return (
       <div className="flex flex-col lg:flex-row items-center justify-center gap-12 px-8 max-w-6xl w-full">
-        <div className="relative w-72 h-72 md:w-96 md:h-96 shrink-0">
-          <div
-            className="absolute inset-[-12%] rounded-full blur-3xl animate-pulse-halo"
-            style={{ background: 'radial-gradient(circle, rgba(232,180,153,0.42), transparent 70%)' }}
-          />
-          <img
-            src={coverUrl}
-            alt={currentTrack?.title || 'Afterglow'}
-            referrerPolicy="no-referrer"
-            className="relative w-full h-full rounded-[32px] object-cover ring-1 ring-white/25 shadow-[0_30px_90px_rgba(0,0,0,0.68)]"
-          />
-        </div>
+        <img
+          src={coverUrl}
+          alt={currentTrack?.title || 'Afterglow'}
+          referrerPolicy="no-referrer"
+          className="w-72 h-72 md:w-96 md:h-96 rounded-[30px] object-cover ring-1 ring-white/25 shadow-[0_32px_90px_rgba(0,0,0,0.68)] shrink-0"
+        />
         <div className="flex-1 min-w-0 text-center lg:text-left space-y-4">
           <div className="w-10 h-1 rounded-full mx-auto lg:mx-0" style={{ backgroundColor: 'var(--accent)' }} />
-          <h2 className="font-display italic font-bold text-[clamp(2.4rem,5vw,4.4rem)] leading-[1.06] text-white text-balance">
+          <h2
+            className="font-editorial italic font-bold text-[clamp(2.4rem,5vw,4.4rem)] leading-[1.06] lyric-glow-sweep text-balance"
+            style={{ ['--sweep' as string]: `${sweepPct}%` }}
+          >
             {currentLine}
           </h2>
           <p className="text-[16px] text-white/70">
-            {currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : 'Halo · Liquid Glass Cinema'}
+            {currentTrack ? `${currentTrack.title} · ${currentTrack.artist}` : 'Halo Cinema'}
           </p>
-          {nextLine && currentLine !== currentTrack?.title && (
-            <p className="text-[15px] text-white/45 pt-2">{nextLine}</p>
-          )}
+          {nextLine && <p className="text-[15px] text-white/45">{nextLine}</p>}
         </div>
       </div>
     );
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden select-none bg-[#0f0a0d] animate-fade-slide-in">
-      {/* Blurred artwork atmospheric canvas */}
+    <div
+      className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden select-none animate-fade-slide-in"
+      style={{
+        backgroundColor: 'var(--bg-base)',
+        ['--lyric-glow-alpha' as string]: String((settings.lyricGlow / 100) * 0.72),
+      }}
+    >
+      {/* Dynamic album-art wash matching Overglow */}
       <img
         src={coverUrl}
         alt=""
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover scale-125 blur-[90px] opacity-55 pointer-events-none"
+        className="absolute inset-0 w-full h-full object-cover scale-125 pointer-events-none"
+        style={{
+          filter: `blur(${Math.round(40 + (settings.blurStrength / 100) * 70)}px) brightness(${settings.backdropBrightness / 100})`,
+          opacity: 0.65,
+        }}
       />
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 25% 20%, rgba(140,65,40,0.35), transparent 60%), radial-gradient(circle at 80% 75%, rgba(104,40,74,0.38), rgba(10,7,10,0.68))',
+            'radial-gradient(ellipse at 20% 25%, var(--glow-a) 0%, transparent 62%), radial-gradient(ellipse at 85% 80%, var(--glow-b) 0%, rgba(16,10,14,0.62) 78%)',
+          opacity: Math.max(0.25, settings.glowIntensity / 100),
         }}
       />
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
-      {/* Top floating bar */}
-      <div className="relative z-20 flex items-center justify-between px-6 pt-5">
-        <span className="font-display font-bold text-[18px] text-white/90">Halo</span>
+      {/* Top row matching Overglow screenshots: Track thumbnail top-left | mode name center | toggle/exit top-right */}
+      <div className="relative z-20 flex items-center justify-between px-6 pt-5 shrink-0">
+        <div className="flex items-center gap-3 min-w-0 max-w-[300px]">
+          <img
+            src={coverUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-12 h-12 rounded-2xl object-cover ring-1 ring-white/20 shadow-lg shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="font-display font-bold text-[15px] text-white truncate">{currentTrack?.title || 'Afterglow'}</div>
+            <div className="text-[12.5px] text-white/70 truncate">{currentTrack?.artist || 'Halo'}</div>
+          </div>
+        </div>
 
-        <div className="flex items-center gap-2">
+        <span className="hidden md:block text-[13.5px] font-semibold text-white/60">{styleLabel}</span>
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setAllStylesOpen((v) => !v);
-              setPickerOpen(false);
-            }}
-            title="All styles grid"
-            aria-label="Show all styles"
-            className={`w-9 h-9 rounded-full glass-surface flex items-center justify-center cursor-pointer ${
-              allStylesOpen ? 'text-[var(--accent)] bg-white/18' : 'text-white/85 hover:text-white'
-            }`}
-          >
-            <Grid2X2 className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setPickerOpen((v) => !v);
-              setAllStylesOpen(false);
-            }}
-            title="Looks & Cinema settings"
-            aria-label="Open visual picker"
-            className={`w-9 h-9 rounded-full glass-surface flex items-center justify-center cursor-pointer ${
-              pickerOpen ? 'text-[var(--accent)] bg-white/18' : 'text-white/85 hover:text-white'
+            onClick={() => setDrawerOpen((v) => !v)}
+            title="Toggle Looks / Adjust / Words / Cinema"
+            aria-label="Toggle studio drawer"
+            className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+              drawerOpen ? 'bg-white text-[#1e1518]' : 'glass-surface text-white/85 hover:bg-white/15'
             }`}
           >
             <SlidersHorizontal className="w-4 h-4" />
           </button>
-
           <button
             type="button"
             onClick={onClose}
             title="Exit Afterglow (Esc)"
             aria-label="Exit Afterglow"
-            className="w-9 h-9 rounded-full glass-surface flex items-center justify-center text-white/85 hover:text-white hover:bg-rose-500/35 cursor-pointer"
+            className="w-9 h-9 rounded-full glass-surface flex items-center justify-center text-white/85 hover:text-white hover:bg-white/20 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            {drawerOpen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
         </div>
       </div>
 
-      {/* Picker popover */}
-      {pickerOpen && (
-        <div className="absolute right-6 top-16 z-30 w-[340px] glass-dock p-3.5 animate-fade-slide-in space-y-3">
-          <div className="flex items-center gap-1 p-1 rounded-full bg-white/8">
-            <button
-              type="button"
-              onClick={() => setPickerTab('looks')}
-              className={`flex-1 py-1.5 rounded-full text-[12.5px] font-medium cursor-pointer ${
-                pickerTab === 'looks' ? 'bg-white/18 text-white' : 'text-white/60'
-              }`}
-            >
-              Looks
-            </button>
-            <button
-              type="button"
-              onClick={() => setPickerTab('cinema')}
-              className={`flex-1 py-1.5 rounded-full text-[12.5px] font-medium cursor-pointer ${
-                pickerTab === 'cinema' ? 'bg-white/18 text-white' : 'text-white/60'
-              }`}
-            >
-              Cinema
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 max-h-[300px] overflow-y-auto glass-scroll pr-1">
-            {pickerTab === 'looks'
-              ? AFTERGLOW_LOOKS.map((look) => {
-                  const active = settings.afterglowLook === look.id;
-                  return (
-                    <button
-                      key={look.id}
-                      type="button"
-                      onClick={() => onUpdateSettings({ afterglowLook: look.id as AfterglowLook })}
-                      className={`p-2 rounded-xl text-center transition-all cursor-pointer ${
-                        active ? 'ring-2 ring-[var(--accent)] bg-white/14' : 'bg-white/6 hover:bg-white/12'
-                      }`}
-                    >
-                      <div className="aspect-square rounded-lg overflow-hidden mb-1.5 relative">
-                        <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover opacity-80" />
-                        <div className="absolute inset-0 bg-gradient-to-tr from-black/50 to-transparent" />
-                      </div>
-                      <span className="text-[11px] font-medium text-white truncate block">{look.label}</span>
-                    </button>
-                  );
-                })
-              : CINEMA_STYLES.map((cs) => {
-                  const active = settings.cinemaStyle === cs.id;
-                  return (
-                    <button
-                      key={cs.id}
-                      type="button"
-                      onClick={() => onUpdateSettings({ cinemaStyle: cs.id as CinemaStyle })}
-                      className={`p-2 rounded-xl text-center transition-all cursor-pointer ${
-                        active ? 'ring-2 ring-[var(--accent)] bg-white/14' : 'bg-white/6 hover:bg-white/12'
-                      }`}
-                    >
-                      <div className="aspect-video rounded-lg overflow-hidden mb-1.5 bg-white/8 flex items-center justify-center">
-                        <span className="font-display text-[11px] font-bold text-white/90">{cs.label}</span>
-                      </div>
-                      <span className="text-[11px] font-medium text-white truncate block">{cs.label}</span>
-                    </button>
-                  );
-                })}
-          </div>
+      {/* Floating 4-tab Overglow Drawer */}
+      {drawerOpen && (
+        <div className="fixed right-5 top-16 z-30">
+          <OverglowDrawer
+            coverUrl={coverUrl}
+            settings={settings}
+            defaultTab="cinema"
+            onUpdate={onUpdateSettings}
+          />
         </div>
       )}
 
-      {/* All styles overlay grid */}
-      {allStylesOpen && (
-        <div className="absolute inset-0 z-30 bg-black/75 backdrop-blur-xl flex items-center justify-center p-8 animate-fade-slide-in">
-          <div className="max-w-5xl w-full space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-[26px] font-bold text-white">All cinema styles</h2>
-              <button
-                type="button"
-                onClick={() => setAllStylesOpen(false)}
-                className="w-9 h-9 rounded-full glass-surface flex items-center justify-center text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-              {CINEMA_STYLES.map((cs) => {
-                const active = settings.cinemaStyle === cs.id;
-                return (
-                  <button
-                    key={cs.id}
-                    type="button"
-                    onClick={() => {
-                      onUpdateSettings({ cinemaStyle: cs.id as CinemaStyle });
-                      setAllStylesOpen(false);
-                    }}
-                    className={`glass-surface p-3 text-left transition-all cursor-pointer ${
-                      active ? 'ring-2 ring-[var(--accent)] bg-white/16' : 'hover:bg-white/12'
-                    }`}
-                  >
-                    <div className="h-24 rounded-xl overflow-hidden mb-2 relative flex items-center justify-center bg-black/35">
-                      <img src={coverUrl} alt="" referrerPolicy="no-referrer" className="absolute inset-0 w-full h-full object-cover opacity-35 blur-sm" />
-                      <span className="relative z-10 font-display text-[17px] font-bold text-white">{cs.label}</span>
-                    </div>
-                    <span className="text-[12.5px] font-medium text-white/85">{cs.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Center stage */}
+      {/* Main Cinema stage */}
       <main className="relative z-10 flex-1 flex items-center justify-center min-h-0">
         {renderStage()}
       </main>
 
-      {/* Bottom floating minimal playback dock */}
-      <div className="relative z-20 flex flex-col items-center gap-2.5 pb-6 px-6">
-        <div className="flex items-center gap-3 w-full max-w-[540px]">
+      {/* Bottom transport dock matching Overglow screenshots */}
+      <div className="relative z-20 px-6 pb-5 pt-2 flex flex-col items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-3 w-full max-w-[560px]">
           <span className="text-[11.5px] font-mono-tabular text-white/65 w-10 text-right">{formatTime(progressMs)}</span>
-          <div className="relative flex-1 h-4 flex items-center">
-            <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
-              <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: 'var(--accent)' }} />
+          <div className="relative flex-1 h-4 flex items-center group">
+            <div className="w-full h-[3px] rounded-full bg-white/25 relative">
+              <div className="h-full rounded-full bg-white" style={{ width: `${pct}%` }} />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white shadow"
+                style={{ left: `${pct}%` }}
+              />
             </div>
             <input
               type="range"
@@ -574,57 +689,64 @@ export function AfterglowCinema({
           <span className="text-[11.5px] font-mono-tabular text-white/65 w-10">{formatTime(effectiveDuration)}</span>
         </div>
 
-        <div className="flex items-center gap-4 px-5 py-2 rounded-full glass-dock">
-          <button
-            type="button"
-            onClick={onToggleLike}
-            disabled={!currentTrack}
-            aria-label="Like"
-            className={`p-2 rounded-full cursor-pointer disabled:opacity-35 ${liked ? 'text-[var(--accent)]' : 'text-white/75 hover:text-white'}`}
-          >
-            <Heart className="w-4 h-4" fill={liked ? 'currentColor' : 'none'} />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleShuffle}
-            aria-label="Shuffle"
-            className={`p-2 rounded-full cursor-pointer ${shuffle ? 'text-[var(--accent)]' : 'text-white/75 hover:text-white'}`}
-          >
-            <Shuffle className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onPrev}
-            aria-label="Previous"
-            className="p-2 rounded-full text-white hover:bg-white/10 cursor-pointer"
-          >
-            <SkipBack className="w-5 h-5 fill-current" />
-          </button>
-          <button
-            type="button"
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="w-11 h-11 rounded-full flex items-center justify-center transition-transform hover:scale-105 active:scale-95 cursor-pointer"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
-          >
-            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current translate-x-[1px]" />}
-          </button>
-          <button
-            type="button"
-            onClick={onNext}
-            aria-label="Next"
-            className="p-2 rounded-full text-white hover:bg-white/10 cursor-pointer"
-          >
-            <SkipForward className="w-5 h-5 fill-current" />
-          </button>
-          <button
-            type="button"
-            onClick={onCycleRepeat}
-            aria-label="Repeat"
-            className={`p-2 rounded-full cursor-pointer ${repeat !== 'off' ? 'text-[var(--accent)]' : 'text-white/75 hover:text-white'}`}
-          >
-            {repeat === 'track' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
-          </button>
+        <div className="w-full flex items-center justify-between">
+          <span className="text-[11px] text-white/40 w-16">{lyrics.source}</span>
+          <div className="flex items-center gap-3.5">
+            <button
+              type="button"
+              onClick={onToggleLike}
+              disabled={!currentTrack}
+              aria-label="Like"
+              className={`p-2 rounded-full cursor-pointer disabled:opacity-35 ${liked ? 'text-[var(--accent)]' : 'text-white/80 hover:text-white'}`}
+            >
+              <Heart className="w-4 h-4" fill={liked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleShuffle}
+              aria-label="Shuffle"
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                shuffle ? 'bg-white/20 text-[var(--accent)]' : 'bg-white/10 text-white/85 hover:bg-white/18'
+              }`}
+            >
+              <Shuffle className="w-4 h-4" />
+            </button>
+            <button type="button" onClick={onPrev} aria-label="Previous" className="p-2 text-white hover:opacity-80 cursor-pointer">
+              <SkipBack className="w-4 h-4 fill-current" />
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="w-12 h-12 rounded-full flex items-center justify-center shadow-xl transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+            >
+              {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current translate-x-[1px]" />}
+            </button>
+            <button type="button" onClick={onNext} aria-label="Next" className="p-2 text-white hover:opacity-80 cursor-pointer">
+              <SkipForward className="w-4 h-4 fill-current" />
+            </button>
+            <button
+              type="button"
+              onClick={onCycleRepeat}
+              aria-label="Repeat"
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                repeat !== 'off' ? 'bg-white/20 text-[var(--accent)]' : 'bg-white/10 text-white/85 hover:bg-white/18'
+              }`}
+            >
+              {repeat === 'track' ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Back to lyrics view"
+              aria-label="Back to lyrics view"
+              className="w-9 h-9 rounded-full bg-white/10 text-white/85 hover:bg-white/18 flex items-center justify-center cursor-pointer"
+            >
+              <Mic2 className="w-4 h-4" />
+            </button>
+          </div>
+          <span className="w-16" />
         </div>
       </div>
     </div>

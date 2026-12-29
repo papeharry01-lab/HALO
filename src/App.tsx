@@ -17,6 +17,7 @@ import { TopBar } from './components/TopBar';
 import { COLOR_THEMES, DEFAULT_SETTINGS, WINDOW_STYLES } from './data/themes';
 import type {
   AppSettings,
+  CinemaStyle,
   LibraryTab,
   LyricsState,
   NavView,
@@ -29,6 +30,7 @@ import type {
 } from './types/music';
 import { audioEngine } from './utils/audioEngine';
 import { extractAudioMetadata } from './utils/audioMetadata';
+import { extractPaletteFromImage, type ExtractedPalette } from './utils/colorExtract';
 import { parseLrc } from './utils/lyrics';
 import {
   fetchAuthStatus,
@@ -67,6 +69,8 @@ export default function App() {
   const [libraryTab, setLibraryTab] = useState<LibraryTab>('playlists');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [afterglowOpen, setAfterglowOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [musicPalette, setMusicPalette] = useState<ExtractedPalette | null>(null);
 
   // Auth state
   const [authConfigured, setAuthConfigured] = useState(false);
@@ -161,7 +165,22 @@ export default function App() {
     });
   }, []);
 
-  // Apply Liquid Glass CSS variables whenever theme / optics change
+  // Extract dominant palette from current track artwork for dynamic "From the music" mode
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentTrack?.coverUrl) {
+      setMusicPalette(null);
+      return;
+    }
+    void extractPaletteFromImage(currentTrack.coverUrl).then((palette) => {
+      if (!cancelled) setMusicPalette(palette);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.coverUrl]);
+
+  // Apply Liquid Glass CSS variables whenever theme / optics / cover palette change
   useEffect(() => {
     const theme = COLOR_THEMES.find((t) => t.id === settings.themeId) || COLOR_THEMES[0];
     const win = WINDOW_STYLES.find((w) => w.id === settings.windowStyleId) || WINDOW_STYLES[0];
@@ -169,21 +188,36 @@ export default function App() {
     const blurPx = Math.round(win.blur * (0.4 + (settings.refraction / 100) * 0.95));
     const edgeOpacity = Math.max(0.05, Math.min(0.45, (settings.edgeHighlights / 100) * 0.42));
     const radiusPx = Math.round(8 + (settings.roundedCorners / 100) * 20);
-    const accent = settings.customAccent || theme.accent;
+    const useMusic = settings.bgMode === 'music' && musicPalette !== null;
+    const accent = settings.customAccent || (useMusic ? musicPalette.accent : theme.accent);
+    const accentText = settings.customAccent
+      ? theme.accentText
+      : useMusic
+        ? musicPalette.accentText
+        : theme.accentText;
 
-    root.style.setProperty('--bg-base', theme.bgBase);
-    root.style.setProperty('--glow-a', theme.glowA);
-    root.style.setProperty('--glow-b', theme.glowB);
-    root.style.setProperty('--glow-c', theme.glowC);
+    root.style.setProperty('--bg-base', useMusic ? musicPalette.bgBase : theme.bgBase);
+    root.style.setProperty('--glow-a', useMusic ? musicPalette.glowA : theme.glowA);
+    root.style.setProperty('--glow-b', useMusic ? musicPalette.glowB : theme.glowB);
+    root.style.setProperty('--glow-c', useMusic ? musicPalette.glowC : theme.glowC);
     root.style.setProperty('--accent', accent);
-    root.style.setProperty('--accent-text', theme.accentText);
+    root.style.setProperty('--accent-text', accentText);
     root.style.setProperty('--glass-bg', win.glassBg);
     root.style.setProperty('--glass-blur', `${blurPx}px`);
     root.style.setProperty('--glass-saturate', String(win.saturate));
     root.style.setProperty('--glass-edge-opacity', String(edgeOpacity));
     root.style.setProperty('--glass-radius', `${radiusPx}px`);
     root.style.setProperty('--glass-radius-sm', `${Math.max(8, radiusPx - 6)}px`);
-  }, [settings.themeId, settings.windowStyleId, settings.customAccent, settings.refraction, settings.edgeHighlights, settings.roundedCorners]);
+  }, [
+    settings.bgMode,
+    settings.themeId,
+    settings.windowStyleId,
+    settings.customAccent,
+    settings.refraction,
+    settings.edgeHighlights,
+    settings.roundedCorners,
+    musicPalette,
+  ]);
 
   // Apply custom CSS hot-reload
   useEffect(() => {
@@ -764,6 +798,8 @@ export default function App() {
           localCount={localTracks.length}
           likedCount={likedTracks.length}
           connected={connected}
+          collapsed={sidebarCollapsed}
+          activePlaylistId={selectedPlaylist?.id ?? null}
           onNavigate={navigate}
           onLibraryTabChange={setLibraryTab}
           onOpenPlaylist={handleOpenPlaylist}
@@ -777,8 +813,10 @@ export default function App() {
             searchQuery={searchQuery}
             canGoBack={historyIdx > 0}
             canGoForward={historyIdx < history.length - 1}
+            sidebarCollapsed={sidebarCollapsed}
             user={user}
             connected={connected}
+            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
             onBack={goBack}
             onForward={goForward}
             onHome={() => navigate('home')}
@@ -794,7 +832,7 @@ export default function App() {
             onOpenAfterglow={() => setAfterglowOpen(true)}
           />
 
-          <main className="flex-1 min-h-0 overflow-y-auto glass-scroll px-4 pt-1">
+          <main className="flex-1 min-h-0 overflow-y-auto glass-scroll px-4 pt-1 pb-24">
             {activeView === 'home' && (
               <HomeView
                 user={user}
@@ -803,12 +841,14 @@ export default function App() {
                 connecting={connecting}
                 currentTrack={currentTrack}
                 isPlaying={isPlaying}
+                liked={isLiked}
                 playlists={playlists}
                 albums={albums}
                 recentTracks={recentTracks}
                 localTracks={localTracks}
                 onConnectSpotify={handleConnectSpotify}
                 onTogglePlay={handleTogglePlay}
+                onToggleLike={handleToggleLike}
                 onSurpriseMe={handleSurpriseMe}
                 onOpenAfterglow={() => setAfterglowOpen(true)}
                 onPlayTrack={handlePlayTrack}
@@ -956,65 +996,84 @@ export default function App() {
               />
             )}
 
-            {activeView === 'nowplaying' && (
-              <NowPlayingView
-                currentTrack={currentTrack}
-                queue={queue.length > 0 ? queue : localTracks.length > 0 ? localTracks : recentTracks}
-                isPlaying={isPlaying}
-                progressMs={progressMs}
-                durationMs={durationMs}
-                shuffle={shuffle}
-                repeat={repeat}
-                lyrics={lyrics}
-                settings={settings}
-                onTogglePlay={handleTogglePlay}
-                onPrev={handlePrev}
-                onNext={handleNext}
-                onSeek={handleSeek}
-                onToggleShuffle={handleToggleShuffle}
-                onCycleRepeat={handleCycleRepeat}
-                onPlayFromQueue={(t) => void handlePlayTrack(t, queue)}
-                onOpenAfterglow={() => setAfterglowOpen(true)}
-                onClose={goBack}
-              />
-            )}
           </main>
         </div>
       </div>
 
-      {/* Bottom floating player dock */}
-      <PlayerBar
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        progressMs={progressMs}
-        durationMs={durationMs}
-        volume={volume}
-        muted={muted}
-        shuffle={shuffle}
-        repeat={repeat}
-        liked={isLiked}
-        eqActive={settings.eqEnabled}
-        onTogglePlay={handleTogglePlay}
-        onPrev={handlePrev}
-        onNext={handleNext}
-        onSeek={handleSeek}
-        onVolumeChange={handleVolumeChange}
-        onToggleMute={() => setMuted((v) => !v)}
-        onToggleShuffle={handleToggleShuffle}
-        onCycleRepeat={handleCycleRepeat}
-        onToggleLike={handleToggleLike}
-        onOpenNowPlaying={() => navigate('nowplaying')}
-        onOpenAfterglow={() => setAfterglowOpen(true)}
-        onOpenEqualizer={() => {
-          setSettingsTab('equalizer');
-          navigate('settings');
-        }}
-        onOpenDesktopTab={() => {
-          setSettingsTab('desktop');
-          navigate('settings');
-        }}
-        onOpenQueue={() => navigate('nowplaying')}
-      />
+      {/* Full-window Overglow Now Playing stage */}
+      {activeView === 'nowplaying' && !afterglowOpen && (
+        <NowPlayingView
+          currentTrack={currentTrack}
+          sourceLabel={
+            selectedPlaylist?.name ||
+            (currentTrack?.source === 'local' ? 'Local files' : connected ? 'Spotify' : 'Your library')
+          }
+          queue={queue.length > 0 ? queue : localTracks.length > 0 ? localTracks : recentTracks}
+          isPlaying={isPlaying}
+          progressMs={progressMs}
+          durationMs={durationMs}
+          volume={volume}
+          muted={muted}
+          shuffle={shuffle}
+          repeat={repeat}
+          liked={isLiked}
+          lyrics={lyrics}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onSeek={handleSeek}
+          onVolumeChange={handleVolumeChange}
+          onToggleMute={() => setMuted((v) => !v)}
+          onToggleShuffle={handleToggleShuffle}
+          onCycleRepeat={handleCycleRepeat}
+          onToggleLike={handleToggleLike}
+          onPlayFromQueue={(t) => void handlePlayTrack(t, queue)}
+          onOpenAfterglow={(style?: CinemaStyle) => {
+            if (style) updateSettings({ cinemaStyle: style });
+            setAfterglowOpen(true);
+          }}
+          onClose={goBack}
+        />
+      )}
+
+      {/* Bottom floating player dock (hidden inside Now Playing & Afterglow) */}
+      {activeView !== 'nowplaying' && !afterglowOpen && (
+        <PlayerBar
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          progressMs={progressMs}
+          durationMs={durationMs}
+          volume={volume}
+          muted={muted}
+          shuffle={shuffle}
+          repeat={repeat}
+          liked={isLiked}
+          eqActive={settings.eqEnabled}
+          sidebarCollapsed={sidebarCollapsed}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onSeek={handleSeek}
+          onVolumeChange={handleVolumeChange}
+          onToggleMute={() => setMuted((v) => !v)}
+          onToggleShuffle={handleToggleShuffle}
+          onCycleRepeat={handleCycleRepeat}
+          onToggleLike={handleToggleLike}
+          onOpenNowPlaying={() => navigate('nowplaying')}
+          onOpenAfterglow={() => setAfterglowOpen(true)}
+          onOpenEqualizer={() => {
+            setSettingsTab('equalizer');
+            navigate('settings');
+          }}
+          onOpenDesktopTab={() => {
+            setSettingsTab('desktop');
+            navigate('settings');
+          }}
+          onOpenQueue={() => navigate('nowplaying')}
+        />
+      )}
 
       {/* Fullscreen Afterglow Cinema overlay */}
       {afterglowOpen && (
