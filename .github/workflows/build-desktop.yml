@@ -15,11 +15,16 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            args: ''
-            label: Windows (.exe / .msi)
+            args: '--bundles nsis,msi'
+            artifact_name: Halo-Windows-Installer
+            artifact_path: |
+              src-tauri/target/release/bundle/nsis/*.exe
+              src-tauri/target/release/bundle/msi/*.msi
           - platform: macos-latest
-            args: '--target universal-apple-darwin'
-            label: macOS Universal (.dmg)
+            args: '--target universal-apple-darwin --bundles dmg'
+            artifact_name: Halo-macOS-Universal-DMG
+            artifact_path: |
+              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -42,16 +47,23 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
-      - name: Build Tauri app installers
-        uses: tauri-apps/tauri-action@v0
+      - name: Install Tauri v2 CLI
+        run: npm install --no-save @tauri-apps/cli@^2
+
+      - name: Generate platform icons (.ico, .icns, .png)
+        run: npx tauri icon src-tauri/app-icon.png
+
+      - name: Build native desktop installer
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: 'Halo v__VERSION__'
-          releaseBody: 'Automated Windows (.exe / .msi) and macOS (.dmg) desktop builds powered by Rust + Tauri v2.'
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
+          retention-days: 30

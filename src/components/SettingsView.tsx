@@ -18,7 +18,7 @@ import {
 import { EQ_LABELS, EQ_PRESETS } from '../data/themes';
 import type { AppSettings, SettingsTab, SpotifyUser } from '../types/music';
 import { audioEngine } from '../utils/audioEngine';
-import { isMacPlatform } from '../utils/spotifyClient';
+import { DESKTOP_REDIRECT_URI, isMacPlatform, isTauriRuntime } from '../utils/spotifyClient';
 
 interface SettingsViewProps {
   activeTab: SettingsTab;
@@ -36,6 +36,8 @@ interface SettingsViewProps {
   onSetRepeat: (rep: 'off' | 'context' | 'track') => void;
   onConnectSpotify: () => void;
   onLogoutSpotify: () => void;
+  desktopClientId?: string;
+  onSaveClientId?: (id: string) => Promise<void>;
 }
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: typeof Settings; tint: string }> = [
@@ -245,11 +247,24 @@ export function SettingsView({
   onSetRepeat,
   onConnectSpotify,
   onLogoutSpotify,
+  desktopClientId = '',
+  onSaveClientId,
 }: SettingsViewProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [clientIdDraft, setClientIdDraft] = useState(desktopClientId);
+  const [savingId, setSavingId] = useState(false);
   const isMac = isMacPlatform();
+  const isDesktop = isTauriRuntime();
   const mod = isMac ? '⌘' : 'Ctrl';
-  const callbackUrl = typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '';
+  const callbackUrl = isDesktop
+    ? DESKTOP_REDIRECT_URI
+    : typeof window !== 'undefined'
+      ? `${window.location.origin}/auth/callback`
+      : '';
+
+  useEffect(() => {
+    setClientIdDraft(desktopClientId);
+  }, [desktopClientId]);
 
   const copyText = async (key: string, text: string) => {
     await navigator.clipboard?.writeText(text).catch(() => {});
@@ -311,8 +326,12 @@ export function SettingsView({
                     {connected
                       ? `Spotify ${user?.product?.toUpperCase() || 'Account'}${user?.country ? ` · ${user.country}` : ''}`
                       : configured
-                        ? 'Ready to sign in with OAuth 2.0'
-                        : 'Add SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET in Settings > Secrets'}
+                        ? isDesktop
+                          ? 'Ready to sign in inside the app with Spotify PKCE'
+                          : 'Ready to sign in with OAuth 2.0'
+                        : isDesktop
+                          ? 'Enter your public Spotify Client ID below (no secret needed)'
+                          : 'Add SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET in Settings > Secrets'}
                   </div>
                 </div>
               </div>
@@ -346,9 +365,45 @@ export function SettingsView({
 
             <div className="h-px bg-white/8" />
 
+            {isDesktop && (
+              <div className="space-y-2 pb-2">
+                <div className="flex items-center justify-between text-[12.5px]">
+                  <span className="text-[var(--text-muted)]">
+                    Spotify Client ID (public — no Client Secret needed on desktop)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={clientIdDraft}
+                    onChange={(e) => setClientIdDraft(e.target.value)}
+                    placeholder="Paste your 32-character Spotify Client ID"
+                    className="flex-1 h-9 px-3 rounded-xl bg-black/30 border border-white/10 font-mono text-[12px] text-[var(--text-main)] placeholder:text-white/30 focus:outline-none focus:border-[var(--accent)]/60"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingId || !clientIdDraft.trim()}
+                    onClick={async () => {
+                      if (!onSaveClientId) return;
+                      setSavingId(true);
+                      await onSaveClientId(clientIdDraft.trim());
+                      setSavingId(false);
+                    }}
+                    className="h-9 px-4 rounded-xl glass-btn text-[12px] font-medium cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    {savingId ? 'Saving...' : 'Save ID'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[12.5px]">
-                <span className="text-[var(--text-muted)]">OAuth Redirect URI for Spotify Developer Dashboard</span>
+                <span className="text-[var(--text-muted)]">
+                  {isDesktop
+                    ? 'Desktop Loopback Redirect URI for Spotify Developer Dashboard'
+                    : 'OAuth Redirect URI for Spotify Developer Dashboard'}
+                </span>
                 <a
                   href="https://developer.spotify.com/dashboard"
                   target="_blank"

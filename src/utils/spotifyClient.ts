@@ -1,5 +1,7 @@
 import type { SpotifyUser, UnifiedAlbum, UnifiedArtist, UnifiedPlaylist, UnifiedTrack } from '../types/music';
 
+export const DESKTOP_REDIRECT_URI = 'http://127.0.0.1:4381/callback';
+
 export function isTrustedOAuthOrigin(origin: string): boolean {
   return origin === window.location.origin;
 }
@@ -25,16 +27,93 @@ export async function invokeTauri<T>(cmd: string, args?: Record<string, unknown>
   }
 }
 
+async function invokeTauriStrict<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const tauri = (window as unknown as {
+    __TAURI_INTERNALS__?: { invoke: (c: string, a?: Record<string, unknown>) => Promise<T> };
+  }).__TAURI_INTERNALS__;
+  if (!tauri?.invoke) {
+    throw new Error('Desktop runtime unavailable.');
+  }
+  return tauri.invoke(cmd, args);
+}
+
+interface SpotifyProxyResponse {
+  status: number;
+  body: unknown;
+}
+
+async function spotifyDesktopRequest<T>(
+  method: 'GET' | 'PUT' | 'POST' | 'DELETE',
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; data: T | null }> {
+  const res = await invokeTauri<SpotifyProxyResponse>('spotify_api_request', {
+    method,
+    path,
+    body: body ?? null,
+  });
+  if (!res) return { status: 0, data: null };
+  return { status: res.status, data: (res.body as T | null) ?? null };
+}
+
 export interface AuthStatusResponse {
   configured: boolean;
   connected: boolean;
   user: SpotifyUser | null;
+  clientId?: string;
+  redirectUri?: string;
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  if (isTauriRuntime()) {
+    const res = await invokeTauri<{
+      configured: boolean;
+      connected: boolean;
+      client_id: string;
+      redirect_uri: string;
+      user: SpotifyUser | null;
+    }>('spotify_auth_status');
+    if (!res) {
+      return { configured: false, connected: false, user: null, redirectUri: DESKTOP_REDIRECT_URI };
+    }
+    return {
+      configured: res.configured,
+      connected: res.connected,
+      user: res.user,
+      clientId: res.client_id,
+      redirectUri: res.redirect_uri,
+    };
+  }
   const res = await fetch('/api/auth/status', { credentials: 'include' });
   if (!res.ok) return { configured: false, connected: false, user: null };
   return (await res.json()) as AuthStatusResponse;
+}
+
+export async function saveDesktopClientId(clientId: string): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauriRuntime()) return { ok: false, error: 'Only available in the desktop app.' };
+  try {
+    await invokeTauriStrict('spotify_set_client_id', { clientId });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function connectSpotifyDesktop(): Promise<{
+  ok: boolean;
+  user: SpotifyUser | null;
+  error?: string;
+}> {
+  try {
+    const res = await invokeTauriStrict<{
+      ok: boolean;
+      user: SpotifyUser | null;
+      error: string | null;
+    }>('spotify_connect');
+    return { ok: res.ok, user: res.user, error: res.error ?? undefined };
+  } catch (err) {
+    return { ok: false, user: null, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export async function fetchAuthUrl(): Promise<{ url?: string; error?: string }> {
@@ -45,6 +124,10 @@ export async function fetchAuthUrl(): Promise<{ url?: string; error?: string }> 
 }
 
 export async function logoutSpotify(): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeTauri('spotify_logout');
+    return;
+  }
   await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
 }
 
@@ -72,10 +155,19 @@ export function mapSpotifyTrack(raw: RawSpotifyTrack, extras?: { addedAt?: strin
   };
 }
 
+async function fetchSpotifyJson<T>(webPath: string, desktopPath: string): Promise<T | null> {
+  if (isTauriRuntime()) {
+    const res = await spotifyDesktopRequest<T>('GET', desktopPath);
+    if (res.status < 200 || res.status >= 300 || res.status === 204) return null;
+    return res.data;
+  }
+  const res = await fetch(webPath, { credentials: 'include' });
+  if (res.status === 204 || !res.ok) return null;
+  return (await res.json()) as T;
+}
+
 export async function fetchSpotifyPlaylists(): Promise<UnifiedPlaylist[]> {
-  const res = await fetch('/api/spotify/playlists', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     items?: Array<{
       id: string;
       name: string;
@@ -85,8 +177,8 @@ export async function fetchSpotifyPlaylists(): Promise<UnifiedPlaylist[]> {
       images?: Array<{ url: string }>;
       tracks?: { total?: number };
     }>;
-  };
-  return (data.items || []).map((p) => ({
+  }>('/api/spotify/playlists', '/me/playlists?limit=50');
+  return (data?.items || []).map((p) => ({
     id: p.id,
     name: p.name,
     description: p.description,
@@ -98,44 +190,35 @@ export async function fetchSpotifyPlaylists(): Promise<UnifiedPlaylist[]> {
 }
 
 export async function fetchPlaylistTracks(playlistId: string): Promise<UnifiedTrack[]> {
-  const res = await fetch(`/api/spotify/playlists/${encodeURIComponent(playlistId)}/tracks`, {
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const enc = encodeURIComponent(playlistId);
+  const data = await fetchSpotifyJson<{
     items?: Array<{ added_at?: string; track?: RawSpotifyTrack | null }>;
-  };
-  return (data.items || [])
+  }>(`/api/spotify/playlists/${enc}/tracks`, `/playlists/${enc}/tracks?limit=100`);
+  return (data?.items || [])
     .filter((i): i is { added_at?: string; track: RawSpotifyTrack } => Boolean(i.track?.id))
     .map((i) => mapSpotifyTrack(i.track, { addedAt: i.added_at }));
 }
 
 export async function fetchLikedTracks(): Promise<UnifiedTrack[]> {
-  const res = await fetch('/api/spotify/liked', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     items?: Array<{ added_at?: string; track?: RawSpotifyTrack }>;
-  };
-  return (data.items || [])
+  }>('/api/spotify/liked', '/me/tracks?limit=50');
+  return (data?.items || [])
     .filter((i): i is { added_at?: string; track: RawSpotifyTrack } => Boolean(i.track?.id))
     .map((i) => mapSpotifyTrack(i.track, { addedAt: i.added_at }));
 }
 
 export async function fetchRecentTracks(): Promise<UnifiedTrack[]> {
-  const res = await fetch('/api/spotify/recent', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     items?: Array<{ played_at?: string; track?: RawSpotifyTrack }>;
-  };
-  return (data.items || [])
+  }>('/api/spotify/recent', '/me/player/recently-played?limit=40');
+  return (data?.items || [])
     .filter((i): i is { played_at?: string; track: RawSpotifyTrack } => Boolean(i.track?.id))
     .map((i) => mapSpotifyTrack(i.track, { playedAt: i.played_at }));
 }
 
 export async function fetchSavedAlbums(): Promise<UnifiedAlbum[]> {
-  const res = await fetch('/api/spotify/albums', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     items?: Array<{
       album?: {
         id: string;
@@ -146,8 +229,8 @@ export async function fetchSavedAlbums(): Promise<UnifiedAlbum[]> {
         images?: Array<{ url: string }>;
       };
     }>;
-  };
-  return (data.items || [])
+  }>('/api/spotify/albums', '/me/albums?limit=40');
+  return (data?.items || [])
     .filter((i) => Boolean(i.album?.id))
     .map(({ album }) => ({
       id: album!.id,
@@ -160,9 +243,7 @@ export async function fetchSavedAlbums(): Promise<UnifiedAlbum[]> {
 }
 
 export async function fetchFollowedArtists(): Promise<UnifiedArtist[]> {
-  const res = await fetch('/api/spotify/artists', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     artists?: {
       items?: Array<{
         id: string;
@@ -172,8 +253,8 @@ export async function fetchFollowedArtists(): Promise<UnifiedArtist[]> {
         genres?: string[];
       }>;
     };
-  };
-  return (data.artists?.items || []).map((a) => ({
+  }>('/api/spotify/artists', '/me/following?type=artist&limit=40');
+  return (data?.artists?.items || []).map((a) => ({
     id: a.id,
     name: a.name,
     imageUrl: a.images?.[0]?.url,
@@ -188,16 +269,46 @@ export async function searchSpotify(query: string): Promise<{
   albums: UnifiedAlbum[];
   artists: UnifiedArtist[];
 }> {
-  const res = await fetch(`/api/spotify/search?q=${encodeURIComponent(query)}`, {
-    credentials: 'include',
+  const params = new URLSearchParams({
+    q: query.trim().slice(0, 120),
+    type: 'track,artist,album,playlist',
+    limit: '20',
   });
-  if (!res.ok) return { tracks: [], playlists: [], albums: [], artists: [] };
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     tracks?: { items?: RawSpotifyTrack[] };
-    playlists?: { items?: Array<{ id: string; name: string; uri?: string; owner?: { display_name?: string }; images?: Array<{ url: string }>; tracks?: { total?: number } } | null> };
-    albums?: { items?: Array<{ id: string; name: string; uri?: string; release_date?: string; artists?: Array<{ name: string }>; images?: Array<{ url: string }> }> };
-    artists?: { items?: Array<{ id: string; name: string; images?: Array<{ url: string }>; followers?: { total?: number }; genres?: string[] }> };
-  };
+    playlists?: {
+      items?: Array<{
+        id: string;
+        name: string;
+        uri?: string;
+        owner?: { display_name?: string };
+        images?: Array<{ url: string }>;
+        tracks?: { total?: number };
+      } | null>;
+    };
+    albums?: {
+      items?: Array<{
+        id: string;
+        name: string;
+        uri?: string;
+        release_date?: string;
+        artists?: Array<{ name: string }>;
+        images?: Array<{ url: string }>;
+      }>;
+    };
+    artists?: {
+      items?: Array<{
+        id: string;
+        name: string;
+        images?: Array<{ url: string }>;
+        followers?: { total?: number };
+        genres?: string[];
+      }>;
+    };
+  }>(`/api/spotify/search?q=${encodeURIComponent(query)}`, `/search?${params.toString()}`);
+
+  if (!data) return { tracks: [], playlists: [], albums: [], artists: [] };
+
   return {
     tracks: (data.tracks?.items || []).filter(Boolean).map((t) => mapSpotifyTrack(t)),
     playlists: (data.playlists?.items || [])
@@ -229,25 +340,64 @@ export async function searchSpotify(query: string): Promise<{
 }
 
 export async function fetchSpotifyPlayerState() {
-  const res = await fetch('/api/spotify/player', { credentials: 'include' });
-  if (res.status === 204 || !res.ok) return null;
-  return (await res.json()) as {
+  return fetchSpotifyJson<{
     is_playing?: boolean;
     progress_ms?: number;
     shuffle_state?: boolean;
     repeat_state?: 'off' | 'context' | 'track';
     item?: RawSpotifyTrack;
     device?: { id?: string; name?: string; volume_percent?: number; type?: string };
-  };
+  }>('/api/spotify/player', '/me/player');
 }
 
 export async function fetchSpotifyDevices() {
-  const res = await fetch('/api/spotify/devices', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = (await res.json()) as {
+  const data = await fetchSpotifyJson<{
     devices?: Array<{ id: string; name: string; type: string; is_active: boolean; volume_percent?: number }>;
-  };
-  return data.devices || [];
+  }>('/api/spotify/devices', '/me/player/devices');
+  return data?.devices || [];
+}
+
+function mapActionToDesktop(
+  endpoint: string,
+  body?: Record<string, unknown>,
+): { path: string; payload?: Record<string, unknown> } {
+  if (endpoint === 'player/play') {
+    return { path: '/me/player/play', payload: body };
+  }
+  if (endpoint === 'player/pause') {
+    return { path: '/me/player/pause' };
+  }
+  if (endpoint === 'player/next') {
+    return { path: '/me/player/next' };
+  }
+  if (endpoint === 'player/previous') {
+    return { path: '/me/player/previous' };
+  }
+  if (endpoint === 'player/seek') {
+    const pos = Math.max(0, Math.floor(Number(body?.position_ms || 0)));
+    return { path: `/me/player/seek?position_ms=${pos}` };
+  }
+  if (endpoint === 'player/volume') {
+    const vol = Math.max(0, Math.min(100, Math.round(Number(body?.volume_percent || 0))));
+    return { path: `/me/player/volume?volume_percent=${vol}` };
+  }
+  if (endpoint === 'player/shuffle') {
+    return { path: `/me/player/shuffle?state=${Boolean(body?.state)}` };
+  }
+  if (endpoint === 'player/repeat') {
+    const st = body?.state;
+    const valid = st === 'track' || st === 'context' || st === 'off' ? st : 'off';
+    return { path: `/me/player/repeat?state=${valid}` };
+  }
+  if (endpoint === 'library/save') {
+    const id = encodeURIComponent(String(body?.id || ''));
+    return { path: `/me/tracks?ids=${id}` };
+  }
+  if (endpoint.startsWith('library/remove?id=')) {
+    const id = endpoint.slice('library/remove?id='.length);
+    return { path: `/me/tracks?ids=${id}` };
+  }
+  return { path: `/me/${endpoint}`, payload: body };
 }
 
 export async function spotifyPlaybackAction(
@@ -255,6 +405,22 @@ export async function spotifyPlaybackAction(
   method: 'PUT' | 'POST' | 'DELETE',
   body?: Record<string, unknown>,
 ): Promise<{ ok: boolean; error?: string }> {
+  if (isTauriRuntime()) {
+    const mapped = mapActionToDesktop(endpoint, body);
+    const res = await spotifyDesktopRequest<{ error?: { message?: string } | string }>(
+      method,
+      mapped.path,
+      mapped.payload,
+    );
+    if (res.status === 204 || (res.status >= 200 && res.status < 300)) {
+      return { ok: true };
+    }
+    const errVal = res.data?.error;
+    const msg =
+      typeof errVal === 'string' ? errVal : errVal?.message || 'Playback command failed.';
+    return { ok: false, error: msg };
+  }
+
   const res = await fetch(`/api/spotify/${endpoint}`, {
     method,
     credentials: 'include',
@@ -276,6 +442,22 @@ export async function fetchSyncedLyrics(
   artist: string,
   durationMs: number,
 ): Promise<{ found: boolean; syncedLyrics: string | null; plainLyrics: string | null; instrumental: boolean; source: string }> {
+  if (isTauriRuntime()) {
+    const res = await invokeTauri<{
+      found: boolean;
+      syncedLyrics: string | null;
+      plainLyrics: string | null;
+      instrumental: boolean;
+      source: string;
+    }>('fetch_lyrics_native', {
+      track,
+      artist,
+      durationSecs: Math.round(durationMs / 1000),
+    });
+    if (res) return res;
+    return { found: false, syncedLyrics: null, plainLyrics: null, instrumental: false, source: 'LRCLIB' };
+  }
+
   const params = new URLSearchParams({
     track,
     artist,

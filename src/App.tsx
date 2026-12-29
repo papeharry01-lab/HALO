@@ -33,6 +33,7 @@ import { extractAudioMetadata } from './utils/audioMetadata';
 import { extractPaletteFromImage, type ExtractedPalette } from './utils/colorExtract';
 import { parseLrc } from './utils/lyrics';
 import {
+  connectSpotifyDesktop,
   fetchAuthStatus,
   fetchAuthUrl,
   fetchFollowedArtists,
@@ -43,9 +44,11 @@ import {
   fetchSpotifyPlayerState,
   fetchSpotifyPlaylists,
   fetchSyncedLyrics,
+  isTauriRuntime,
   isTrustedOAuthOrigin,
   logoutSpotify,
   mapSpotifyTrack,
+  saveDesktopClientId,
   searchSpotify,
   spotifyPlaybackAction,
 } from './utils/spotifyClient';
@@ -74,6 +77,7 @@ export default function App() {
 
   // Auth state
   const [authConfigured, setAuthConfigured] = useState(false);
+  const [desktopClientId, setDesktopClientId] = useState('');
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -263,6 +267,7 @@ export default function App() {
   const refreshAuth = useCallback(async () => {
     const status = await fetchAuthStatus();
     setAuthConfigured(status.configured);
+    if (typeof status.clientId === 'string') setDesktopClientId(status.clientId);
     setConnected(status.connected);
     setUser(status.user);
     if (status.connected) {
@@ -332,8 +337,46 @@ export default function App() {
     };
   }, [refreshAuth, showToast]);
 
+  const handleSaveDesktopClientId = useCallback(
+    async (clientId: string) => {
+      setAuthError(null);
+      const res = await saveDesktopClientId(clientId);
+      if (!res.ok) {
+        setAuthError(res.error || 'Could not save Spotify Client ID.');
+        return;
+      }
+      setDesktopClientId(clientId);
+      setAuthConfigured(true);
+      showToast('Spotify Client ID saved.');
+    },
+    [showToast],
+  );
+
   const handleConnectSpotify = useCallback(async () => {
     setAuthError(null);
+    if (isTauriRuntime()) {
+      if (!authConfigured) {
+        setSettingsTab('general');
+        navigate('settings');
+        setAuthError('Enter your public Spotify Client ID below (no secret needed) and click Save ID.');
+        return;
+      }
+      setConnecting(true);
+      const res = await connectSpotifyDesktop();
+      setConnecting(false);
+      if (!res.ok) {
+        setAuthError(res.error || 'Spotify sign-in failed.');
+        setSettingsTab('general');
+        navigate('settings');
+        return;
+      }
+      setConnected(true);
+      setUser(res.user);
+      showToast('Spotify connected.');
+      void loadSpotifyLibrary();
+      return;
+    }
+
     if (!authConfigured) {
       setSettingsTab('general');
       navigate('settings');
@@ -372,7 +415,7 @@ export default function App() {
         void loadSpotifyLibrary();
       }
     }, 500);
-  }, [authConfigured, loadSpotifyLibrary, navigate]);
+  }, [authConfigured, loadSpotifyLibrary, navigate, showToast]);
 
   const handleLogoutSpotify = useCallback(async () => {
     await logoutSpotify();
@@ -993,6 +1036,8 @@ export default function App() {
                 }}
                 onConnectSpotify={handleConnectSpotify}
                 onLogoutSpotify={handleLogoutSpotify}
+                desktopClientId={desktopClientId}
+                onSaveClientId={handleSaveDesktopClientId}
               />
             )}
 

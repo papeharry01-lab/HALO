@@ -1,3 +1,5 @@
+mod spotify;
+
 use serde::Serialize;
 use std::path::Path;
 use tauri::{Manager, Window};
@@ -113,8 +115,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(spotify::SpotifyState::default())
         .setup(|app| {
-            // Optional: trim webview caches on startup and keep single lightweight window
+            // Load optional saved public Spotify Client ID (no secret is ever stored on desktop)
+            let state = app.state::<spotify::SpotifyState>();
+            spotify::load_initial_client_id(app.handle(), &state);
+
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title("Halo");
             }
@@ -125,7 +131,13 @@ pub fn run() {
             get_desktop_info,
             window_minimize,
             window_toggle_maximize,
-            window_close
+            window_close,
+            spotify::spotify_auth_status,
+            spotify::spotify_set_client_id,
+            spotify::spotify_connect,
+            spotify::spotify_logout,
+            spotify::spotify_api_request,
+            spotify::fetch_lyrics_native
         ])
         .run(tauri::generate_context!())
         .expect("error while running Halo desktop application");

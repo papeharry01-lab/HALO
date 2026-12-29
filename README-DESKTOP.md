@@ -28,6 +28,15 @@ Generated installers appear under:
 - Windows: `src-tauri/target/release/bundle/nsis/` (`.exe`) and `msi/` (`.msi`)
 - macOS: `src-tauri/target/release/bundle/dmg/` (`.dmg`)
 
+## Spotify Sign-In Inside the Desktop App (PKCE)
+
+The `.exe` and `.dmg` builds include native **Rust OAuth 2.0 PKCE** sign-in (`src-tauri/src/spotify.rs`) — no Client Secret is needed or bundled inside the desktop app.
+
+1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), add this Redirect URI to your app:
+   `http://127.0.0.1:4381/callback`
+2. Open **Halo → Settings → General**, paste your public **Spotify Client ID**, and click **Save ID** (or add `SPOTIFY_CLIENT_ID` as a GitHub Actions secret before building to pre-fill it).
+3. Click **Connect Spotify** — Halo opens your browser, completes the PKCE loopback check on `127.0.0.1:4381`, keeps tokens strictly in Rust memory with automatic refresh, and fetches lyrics natively from LRCLIB.
+
 ## Lowest-RAM Optional Next Step: Native `librespot` Audio
 
 To play Spotify audio natively inside the Rust process without loading Spotify's Web Playback SDK in the WebView, add the [`librespot`](https://github.com/librespot-org/librespot) crate to `src-tauri/Cargo.toml` and route play/pause/seek commands from the frontend over Tauri IPC.
