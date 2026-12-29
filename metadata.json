@@ -1,0 +1,6 @@
+{
+  "name": "Halo",
+  "description": "Ultra-lightweight Liquid Glass Spotify client for Windows and macOS, powered by Rust (Tauri v2) with real Spotify OAuth, 10-band equalizer, synced lyrics, and Afterglow cinema mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
