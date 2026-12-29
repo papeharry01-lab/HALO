@@ -51,7 +51,7 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Install Tauri v2 CLI
-        run: npm install --no-save "@tauri-apps/cli@2"
+        run: npm install --no-save --legacy-peer-deps "@tauri-apps/cli@2"
 
       - name: Generate platform icons (.ico, .icns, .png)
         run: npx tauri icon src-tauri/app-icon.png
